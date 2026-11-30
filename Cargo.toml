@@ -1,0 +1,17 @@
+[package]
+name = "vip2stems"
+version = "0.1.0"
+edition = "2024"
+description = "Extract per-track WAV stems from Samplitude .VIP projects"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["samplitude", "audio", "wav", "daw", "stems"]
+categories = ["command-line-utilities", "multimedia::audio"]
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+encoding_rs = "0.8.44"
+hound = "3.5.1"
+tempfile = "3.27.0"
+unicode-normalization = "0.1.26"
