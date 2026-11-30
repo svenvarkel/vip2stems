@@ -2,6 +2,8 @@
 name = "vip2stems"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
+repository = "https://github.com/svenvarkel/vip2stems"
 description = "Extract per-track WAV stems from Samplitude .VIP projects"
 license = "MIT OR Apache-2.0"
 readme = "README.md"

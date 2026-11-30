@@ -1,2 +1,38 @@
-target/
+# Rust build output
+/target/
+
+# vip2stems output: never commit rendered stems
+*_stems/
 *.partial/
+
+# Audio and Samplitude project data. Test fixtures are generated at runtime,
+# so none of these belong in the repo (size, and they are someone's recordings).
+*.wav
+*.WAV
+*.aif
+*.aiff
+*.mp3
+*.flac
+*.VIP
+*.vip
+*.HDP
+*.H2
+*.SPC
+*.TMP
+*.ASC
+
+# Python prototype leftovers
+__pycache__/
+*.pyc
+.venv/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# Local tooling
+.claude/
