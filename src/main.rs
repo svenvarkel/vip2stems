@@ -1,3 +1,4 @@
+mod meta;
 mod render;
 mod resolve;
 mod vip;
@@ -159,6 +160,7 @@ fn process(vip_path: &Path, cli: &Cli, rubberband: Option<&Path>) -> Result<bool
     // exclusive: a concurrent run on the same output fails here instead of sharing the dir
     std::fs::create_dir(&partial).with_context(|| format!("create {}", partial.display()))?;
     let mut written = 0;
+    let mut lines = Vec::new();
     for t in &proj.tracks {
         for n in &t.no_audio {
             rep.notes.insert(format!(
@@ -166,27 +168,39 @@ fn process(vip_path: &Path, cli: &Cli, rubberband: Option<&Path>) -> Result<bool
                 t.idx, t.name
             ));
         }
-        let Some(s) = render::render_track(t, &ctx, &mut rep)? else {
-            continue;
-        };
-        let file = partial.join(format!("{:02}_{}.wav", t.idx, sanitize(&t.name)));
-        // shortcut: no RF64 output; add it if a >3.4 h stereo stem ever shows up
-        if !render::fits_wav(s.data.len()) {
-            rep.problems.insert(format!(
-                "{}: over the 4 GiB WAV limit, not written",
-                file.display()
-            ));
+        if t.objects.is_empty() && t.no_audio.is_empty() {
             continue;
         }
-        render::write_wav(&file, s.channels, proj.sample_rate, &s.data)?;
-        eprintln!(
-            "   {:02}_{}.wav ({} ch)",
-            t.idx,
-            sanitize(&t.name),
-            s.channels
-        );
-        written += 1;
+        let mut line = meta::TrackLine {
+            idx: t.idx,
+            name: t.name.clone(),
+            file: None,
+            channels: 0,
+            rendered: 0,
+            muted: t.objects.iter().filter(|o| o.muted()).count(),
+            no_audio: t.no_audio.len(),
+        };
+        // a track whose sources are all missing gives no stem rather than a silent file
+        if let Some(s) = render::render_track(t, &ctx, &mut rep)?.filter(|s| s.objects > 0) {
+            let fname = format!("{:02}_{}.wav", t.idx, sanitize(&t.name));
+            let file = partial.join(&fname);
+            // shortcut: no RF64 output; add it if a >3.4 h stereo stem ever shows up
+            if render::fits_wav(s.data.len()) {
+                render::write_wav(&file, s.channels, proj.sample_rate, &s.data)?;
+                eprintln!("   {fname} ({} ch)", s.channels);
+                written += 1;
+                (line.file, line.channels, line.rendered) = (Some(fname), s.channels, s.objects);
+            } else {
+                rep.problems.insert(format!(
+                    "{}: over the 4 GiB WAV limit, not written",
+                    file.display()
+                ));
+            }
+        }
+        lines.push(line);
     }
+    let txt = meta::project_txt(vip_path, &proj, ctx.length, &lines, &rep);
+    std::fs::write(partial.join("project.txt"), txt).context("write project.txt")?;
     std::fs::rename(&partial, &target).context("finalize output dir")?;
 
     for n in &rep.notes {

@@ -46,10 +46,34 @@ pub struct Track {
     pub no_audio: Vec<String>,
 }
 
+/// Object flags on markers that mean punch in / punch out (not musical markers).
+pub const PUNCH_FLAGS: u32 = 0x2000 | 0x4000;
+
+#[derive(Debug)]
+pub struct Marker {
+    pub pos: i64,
+    pub name: String,
+    pub flags: u32,
+}
+
+/// Descriptive project data. Parsed leniently: a short or odd field is skipped, never fatal.
+#[derive(Debug, Default)]
+pub struct Meta {
+    /// RIFF INFO tags (fourcc, value), in file order.
+    pub info: Vec<(String, String)>,
+    pub tempo: Option<f32>,
+    pub time_sig: Option<(i32, i32)>,
+    /// BWF bext origination date/time from the `broa` chunk.
+    pub origination: Option<String>,
+    /// Named markers sorted by position, punch in/out excluded.
+    pub markers: Vec<Marker>,
+}
+
 #[derive(Debug)]
 pub struct Project {
     pub sample_rate: u32,
     pub tracks: Vec<Track>,
+    pub meta: Meta,
 }
 
 struct Chunk<'a> {
@@ -168,7 +192,77 @@ pub fn parse(d: &[u8]) -> Result<Project> {
     Ok(Project {
         sample_rate,
         tracks,
+        meta: parse_meta(&top),
     })
+}
+
+/// PROI: +24/+28 time signature, +32 f32 tempo. crsr: @0 position, @8 flags, name 12..76.
+/// broa: BWF bext, date at +320, time at +330. Verified on the corpus; see docs/.
+fn parse_meta(top: &[Chunk]) -> Meta {
+    let mut m = Meta::default();
+    for c in top {
+        match (&c.id, c.list_type()) {
+            (b"PROI", _) => {
+                if let Ok(t) = f32_at(c.body, 32)
+                    && t.is_finite()
+                    && (1.0..=1000.0).contains(&t)
+                {
+                    m.tempo = Some(t);
+                }
+                if let (Ok(n), Ok(d)) = (i32_at(c.body, 24), i32_at(c.body, 28))
+                    && (1..=64).contains(&n)
+                    && [1, 2, 4, 8, 16, 32, 64].contains(&d)
+                {
+                    m.time_sig = Some((n, d));
+                }
+            }
+            (b"broa", _) => {
+                if let Some(b) = c.body.get(320..338) {
+                    let s = String::from_utf8_lossy(b).replace('\0', "");
+                    // YYYY-MM-DDHH:MM:SS
+                    let shape = |i: usize, c: u8| s.as_bytes().get(i) == Some(&c);
+                    if s.len() == 18
+                        && s.is_ascii()
+                        && shape(4, b'-')
+                        && shape(7, b'-')
+                        && shape(12, b':')
+                        && shape(15, b':')
+                    {
+                        m.origination = Some(format!("{} {}", &s[..10], &s[10..]));
+                    }
+                }
+            }
+            (_, Some(b"INFO")) => {
+                for t in chunks(c.list_body()).unwrap_or_default() {
+                    let v = cstr(t.body).trim().to_string();
+                    if !v.is_empty() {
+                        m.info.push((fourcc(&t.id), v));
+                    }
+                }
+            }
+            (_, Some(b"crss")) => {
+                for k in chunks(c.list_body()).unwrap_or_default() {
+                    if &k.id != b"crsr" || k.body.len() < 76 {
+                        continue;
+                    }
+                    let (Ok(pos), Ok(flags)) = (i32_at(k.body, 0), i32_at(k.body, 8)) else {
+                        continue;
+                    };
+                    let name = cstr(&k.body[12..76]).trim().to_string();
+                    if !name.is_empty() && flags as u32 & PUNCH_FLAGS == 0 {
+                        m.markers.push(Marker {
+                            pos: pos.into(),
+                            name,
+                            flags: flags as u32,
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    m.markers.sort_by_key(|k| k.pos);
+    m
 }
 
 fn parse_track(idx: usize, t: &Chunk, phys: &[String]) -> Result<Track> {

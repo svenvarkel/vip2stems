@@ -314,3 +314,138 @@ fn reversed_object_bounds_are_a_problem_not_silence() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("reversed bounds"));
 }
+
+/// Append top-level chunks to a built VIP and fix the RIFF size.
+fn with_chunks(mut v: Vec<u8>, extra: &[Vec<u8>]) -> Vec<u8> {
+    extra.iter().for_each(|c| v.extend(c));
+    let n = (v.len() - 8) as u32;
+    v[4..8].copy_from_slice(&n.to_le_bytes());
+    v
+}
+
+fn proi(bpm: f32, num: i32, den: i32) -> Vec<u8> {
+    let mut b = vec![0u8; 1232];
+    put(&mut b, 20, 44100);
+    put(&mut b, 24, num);
+    put(&mut b, 28, den);
+    b[32..36].copy_from_slice(&bpm.to_le_bytes());
+    chunk(b"PROI", &b)
+}
+
+fn crsr(pos: i32, flags: i32, name: &str) -> Vec<u8> {
+    let mut b = vec![0u8; 232];
+    put(&mut b, 0, pos);
+    put(&mut b, 8, flags);
+    b[12..12 + name.len()].copy_from_slice(name.as_bytes());
+    chunk(b"crsr", &b)
+}
+
+fn read_txt(dir: &Path) -> String {
+    fs::read_to_string(dir.join("project.txt")).unwrap()
+}
+
+#[test]
+fn project_txt_has_tempo_info_markers_and_tracks() {
+    let (t, v) = project(44100, &[]);
+    let mut muted = obj(0, 0, 0, 10);
+    muted.flags = 0x200180;
+    let tracks = [
+        ("Bass", vec![obj(0, 0, 0, 100), muted]),
+        ("Midi", vec![obj(-1, 0, 0, 10)]),
+        ("Gone", vec![obj(2, 0, 0, 10)]),
+    ];
+    let mut broa = vec![0u8; 602];
+    broa[320..338].copy_from_slice(b"2007-05-2614:19:39");
+    // "M\xf6\xf6da" is "Mööda" in Windows-1257
+    let info = list(
+        b"INFO",
+        &[
+            chunk(b"INAM", b"Napilt m\xf6\xf6da\0"),
+            chunk(b"IART", b"Varkel\0"),
+        ],
+    );
+    let crss = list(
+        b"crss",
+        &[
+            crsr(44100 * 61, 0, "Bridge"),
+            crsr(4410, 0, "Algus"),
+            crsr(500, 0x2000, "PI"),
+            crsr(900, 0x400000, "IV ref"),
+            crsr(0, 0, ""),
+        ],
+    );
+    let bytes = with_chunks(
+        vip(44100, &["a.wav", "b.wav", "gone.wav"], &tracks),
+        &[proi(155.0, 4, 4), chunk(b"broa", &broa), info, crss],
+    );
+    fs::write(&v, bytes).unwrap();
+    let out = run(&[&v]);
+    assert_eq!(out.status.code(), Some(1), "gone.wav is missing");
+    let s = read_txt(&t.path().join("song_stems"));
+    for want in [
+        "Samplitude project: song.VIP",
+        "Title:              Napilt mööda",
+        "Artist:             Varkel",
+        "BWF origination:    2007-05-26 14:19:39",
+        "Sample rate:        44100 Hz",
+        "Tempo:              155.000 BPM\n",
+        "Time signature:     4/4",
+        "Stem length:        0:00.002 (100 samples)",
+        "    0:00.100        4410  Algus",
+        "    1:01.000     2690100  Bridge",
+        "IV ref  [flags 0x400000]",
+        "0  00_Bass.wav            Bass         mono   1 object(s), 1 muted",
+        "1  (no stem)              Midi                0 object(s), 1 MIDI/empty",
+        "2  (no stem)              Gone                0 object(s)",
+        "PROBLEM: H:\\old\\proj\\gone.wav: not found",
+    ] {
+        assert!(s.contains(want), "missing {want:?} in:\n{s}");
+    }
+    assert!(!s.contains("PI"), "punch markers are left out:\n{s}");
+    let at = |k: &str| s.find(k).unwrap();
+    assert!(
+        at("IV ref") < at("Algus") && at("Algus") < at("Bridge"),
+        "sorted by time:\n{s}"
+    );
+}
+
+#[test]
+fn metadata_is_optional_and_lenient() {
+    // no PROI/INFO at all: no tempo line, still a project.txt
+    let (t, v) = project(44100, &[("T", vec![obj(0, 0, 0, 10)])]);
+    assert!(run(&[&v]).status.success());
+    let s = read_txt(&t.path().join("song_stems"));
+    assert!(!s.contains("Tempo") && s.contains("00_T.wav"), "{s}");
+
+    // short PROI, odd tempo and broken crsr must not fail a project that renders
+    let o = t.path().join("out");
+    let bytes = with_chunks(
+        vip(44100, &["a.wav"], &[("T", vec![obj(0, 0, 0, 10)])]),
+        &[
+            chunk(b"PROI", &[0u8; 10]),
+            list(b"crss", &[chunk(b"crsr", &[1, 2, 3])]),
+        ],
+    );
+    let v2 = t.path().join("short.VIP");
+    fs::write(&v2, bytes).unwrap();
+    let out = run(&[&v2, Path::new("-o"), &o]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!read_txt(&o.join("short")).contains("Tempo"));
+    let bytes = with_chunks(
+        vip(44100, &["a.wav"], &[("T", vec![obj(0, 0, 0, 10)])]),
+        &[proi(120.0, 4, 3)],
+    );
+    let v3 = t.path().join("dflt.VIP");
+    fs::write(&v3, bytes).unwrap();
+    assert!(run(&[&v3, Path::new("-o"), &o]).status.success());
+    let s = read_txt(&o.join("dflt"));
+    assert!(s.contains("120.000 BPM  (Samplitude default"), "{s}");
+    assert!(
+        !s.contains("Time signature"),
+        "4/3 is not a valid signature: {s}"
+    );
+}

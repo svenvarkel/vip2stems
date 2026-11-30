@@ -17,6 +17,8 @@ pub struct Report {
 
 pub struct Stem {
     pub channels: u16,
+    /// Objects actually mixed in (source found and readable).
+    pub objects: usize,
     /// Interleaved samples, `length * channels`.
     pub data: Vec<f32>,
 }
@@ -214,6 +216,7 @@ pub fn render_track(t: &Track, ctx: &Ctx, rep: &mut Report) -> Result<Option<Ste
     }
     let ch = srcs.iter().flatten().map(|s| s.1).max().unwrap_or(1).min(2);
     let mut out = vec![0f32; ctx.length * ch];
+    let mut mixed = 0;
 
     for (o, src) in objs.iter().zip(&srcs) {
         if o.tl1 < o.tl0 || o.src1 < o.src0 {
@@ -293,6 +296,7 @@ pub fn render_track(t: &Track, ctx: &Ctx, rep: &mut Report) -> Result<Option<Ste
                 }
             }
         }
+        mixed += 1;
         let gain = o.gain();
         let env = envelope(n, o.fade_in, o.fade_out);
         for i in 0..n {
@@ -308,6 +312,7 @@ pub fn render_track(t: &Track, ctx: &Ctx, rep: &mut Report) -> Result<Option<Ste
     }
     Ok(Some(Stem {
         channels: ch as u16,
+        objects: mixed,
         data: out,
     }))
 }

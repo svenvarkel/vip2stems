@@ -36,6 +36,8 @@ become usable again for remixing, remastering or archiving.
 - Batch mode: pass any number of projects, and a broken one does not stop the rest.
 - Finds moved source files by name, under the project folder and any extra `--search` folders.
 - `--list` shows the whole edit (tracks, objects, times, gain, flags) without rendering.
+- Writes `project.txt` next to the stems: title, artist, tempo, time signature, markers and a
+  track table.
 - Never modifies your projects or source audio. Output is written atomically and existing
   output is never overwritten.
 - Clear report at the end: missing or unreadable sources, MIDI objects, and anything rendered
@@ -93,6 +95,35 @@ vip2stems song.VIP --search /Volumes/Backup/audio --search ~/old_takes
 - Mono or stereo per track, depending on its sources. A track that mixes mono and stereo takes
   becomes stereo.
 - All stems from one project have the same length and start at project time 0.
+- A track whose sources are all missing produces no file rather than a silent one.
+- `project.txt` holds the project metadata. Set the tempo in your DAW before importing, and use
+  the marker times to rebuild the song structure:
+
+```text
+Samplitude project: song_mix.VIP
+Title:              Napilt mööda
+Artist:             Varkel
+BWF origination:    2007-05-26 14:19:39
+
+Sample rate:        44100 Hz
+Tempo:              155.000 BPM
+Time signature:     4/4
+Stem length:        5:16.662 (13964812 samples)
+
+Markers
+    0:04.637      204476  Algus
+    0:35.612     1570475  I salm
+    1:35.972     4232358  I ref
+    ...
+
+Tracks
+   0  00_BD.wav              BD           mono   1 object(s)
+  18  18_GS1.wav             GS1          mono   4 object(s), 2 muted
+  ...
+```
+
+  A tempo of exactly 120 BPM is marked as Samplitude's default, because in many sessions it
+  was never set. Punch-in/out markers are left out.
 
 ### Exit status
 
@@ -167,8 +198,11 @@ RIFF 'SEKD'
 │           └─ LIST 'AUFX'  object effects, nested AFXE/AFXD lists of AFXP records:
 │                           u32 id, name[20] at +4, f32 value at +36
 │                           ("pitch factor" = semitones, "tempo factor" = stretch)
-├─ LIST 'crss'          markers
-└─ LIST 'INFO'          title, artist, comment
+├─ PROI                project info: +24/+28 time signature, +32 tempo (f32 BPM)
+├─ LIST 'crss'          markers: 'crsr' (232 B), @0 position, @8 flags
+│                       (0x2000/0x4000 = punch in/out), name at +12
+├─ broa                 BWF 'bext' layout; origination date/time at +320/+330
+└─ LIST 'INFO'          title, artist, engineer, comment, copyright
 ```
 
 Rendering rules:
