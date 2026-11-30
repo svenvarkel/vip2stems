@@ -449,3 +449,106 @@ fn metadata_is_optional_and_lenient() {
         "4/3 is not a valid signature: {s}"
     );
 }
+
+fn url_path(u: &str) -> PathBuf {
+    let b = u.strip_prefix("file://").unwrap().as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            out.push(
+                u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap(), 16).unwrap(),
+            );
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    PathBuf::from(String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn writes_fcpxml_and_tempo_mid_pointing_at_final_stems() {
+    let (t, v) = project(44100, &[]);
+    let tracks = [
+        ("Kick & Snare", vec![obj(0, 0, 0, 100)]),
+        ("Pad", vec![obj(1, 0, 0, 100)]),
+    ];
+    let crss = list(b"crss", &[crsr(50, 0, "Algus"), crsr(5000, 0, "Late")]);
+    let bytes = with_chunks(
+        vip(44100, &["a.wav", "b.wav"], &tracks),
+        &[proi(133.0, 3, 4), crss],
+    );
+    fs::write(&v, bytes).unwrap();
+    let out_dir = t.path().join("Ära valeta! out");
+    let out = run(&[&v, Path::new("-o"), &out_dir]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let dir = out_dir.join("song");
+    let x = fs::read_to_string(dir.join("song.fcpxml")).unwrap();
+    assert!(!x.contains(".partial"), "{x}");
+    assert!(
+        x.contains("name=\"00_Kick___Snare.wav\" lane=\"-1\""),
+        "{x}"
+    );
+    assert!(x.contains("audioChannels=\"2\""), "stereo pad:\n{x}");
+    assert!(
+        x.contains("start=\"50/44100s\" duration=\"1/44100s\" value=\"Algus\""),
+        "{x}"
+    );
+    assert!(
+        !x.contains("Late"),
+        "marker after the end is left out:\n{x}"
+    );
+    let srcs: Vec<_> = x
+        .split("src=\"")
+        .skip(1)
+        .map(|s| &s[..s.find('"').unwrap()])
+        .collect();
+    assert_eq!(srcs.len(), 2);
+    for s in srcs {
+        let p = url_path(s);
+        assert!(p.is_file(), "{s} -> {}", p.display());
+        assert_eq!(
+            fs::canonicalize(p.parent().unwrap()).unwrap(),
+            fs::canonicalize(&dir).unwrap()
+        );
+    }
+    // Logic's own DTD, when Logic is installed (xmllint cannot open a DTD path with spaces)
+    let dtd = Path::new(
+        "/Applications/Music/Logic Pro.app/Contents/Frameworks/Logic.framework/Versions/A/Resources/FinalCutProX_DTD_v1.8.dtd",
+    );
+    if dtd.exists() {
+        let local = t.path().join("fcp.dtd");
+        fs::copy(dtd, &local).unwrap();
+        let ok = Command::new("xmllint")
+            .arg("--noout")
+            .arg("--dtdvalid")
+            .arg(&local)
+            .arg(dir.join("song.fcpxml"))
+            .output()
+            .unwrap();
+        assert!(
+            ok.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ok.stderr)
+        );
+    }
+    let mid = fs::read(dir.join("tempo.mid")).unwrap();
+    assert!(mid.starts_with(b"MThd"));
+    assert!(mid.windows(5).any(|w| w == b"Algus"));
+    assert!(!mid.windows(4).any(|w| w == b"Late"));
+}
+
+#[test]
+fn no_sidecars_when_no_stem_is_written() {
+    let (t, v) = project(44100, &[("Gone", vec![obj(2, 0, 0, 10)])]);
+    run(&[&v]);
+    let dir = t.path().join("song_stems");
+    assert!(dir.join("project.txt").exists());
+    assert!(!dir.join("song.fcpxml").exists() && !dir.join("tempo.mid").exists());
+}

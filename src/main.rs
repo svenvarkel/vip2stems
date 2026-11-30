@@ -1,3 +1,4 @@
+mod fcpxml;
 mod meta;
 mod render;
 mod resolve;
@@ -201,6 +202,40 @@ fn process(vip_path: &Path, cli: &Cli, rubberband: Option<&Path>) -> Result<bool
     }
     let txt = meta::project_txt(vip_path, &proj, ctx.length, &lines, &rep);
     std::fs::write(partial.join("project.txt"), txt).context("write project.txt")?;
+    if written > 0 {
+        // URLs name the final folder: it exists once the rename below succeeds
+        let parent = target.parent().unwrap_or(Path::new("."));
+        let dir = std::fs::canonicalize(parent)
+            .with_context(|| format!("resolve {}", parent.display()))?
+            .join(target.file_name().context("output has no name")?);
+        let stems: Vec<_> = lines
+            .iter()
+            .filter_map(|l| {
+                l.file.as_deref().map(|file| fcpxml::StemRef {
+                    file,
+                    channels: l.channels,
+                })
+            })
+            .collect();
+        let m = &proj.meta;
+        let xml = fcpxml::fcpxml(
+            &stem,
+            proj.sample_rate,
+            ctx.length,
+            &dir,
+            &stems,
+            &m.markers,
+        );
+        std::fs::write(partial.join(format!("{stem}.fcpxml")), xml).context("write FCPXML")?;
+        let mid = fcpxml::tempo_mid(
+            m.tempo,
+            m.time_sig,
+            &m.markers,
+            proj.sample_rate,
+            ctx.length,
+        );
+        std::fs::write(partial.join("tempo.mid"), mid).context("write tempo.mid")?;
+    }
     std::fs::rename(&partial, &target).context("finalize output dir")?;
 
     for n in &rep.notes {

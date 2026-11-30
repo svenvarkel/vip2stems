@@ -38,6 +38,8 @@ become usable again for remixing, remastering or archiving.
 - `--list` shows the whole edit (tracks, objects, times, gain, flags) without rendering.
 - Writes `project.txt` next to the stems: title, artist, tempo, time signature, markers and a
   track table.
+- Writes an FCPXML timeline and a tempo/marker MIDI file for importing the stems into Logic Pro
+  (or Final Cut Pro) as a ready project.
 - Never modifies your projects or source audio. Output is written atomically and existing
   output is never overwritten.
 - Clear report at the end: missing or unreadable sources, MIDI objects, and anything rendered
@@ -124,6 +126,13 @@ Tracks
 
   A tempo of exactly 120 BPM is marked as Samplitude's default, because in many sessions it
   was never set. Punch-in/out markers are left out.
+
+- `<project>.fcpxml`: a timeline with every stem on its own lane at time 0, plus the project
+  markers. In Logic Pro use **File > Import > Final Cut Pro XML**; each stem becomes a track.
+  It uses the same structure Logic Pro 13 exports (FCPXML 1.8) and points to the stems by
+  absolute path, so import it before moving the stems folder.
+- `tempo.mid`: tempo, time signature and markers. FCPXML has no tempo, so drag this file to
+  bar 1 of the imported project and let Logic import its tempo.
 
 ### Exit status
 
